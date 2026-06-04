@@ -1,0 +1,121 @@
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+
+# =========================
+# IDEs & Editors
+# =========================
+.vscode/
+.idea/
+
+# =========================
+# OS Files
+# =========================
+.DS_Store
+Thumbs.db
+
+# =========================
+# Environment Variables
+# =========================
+.env
+.env.*
+!.env.example
+
+# =========================
+# Logs
+# =========================
+logs/
+*.log
+
+# =========================
+# Testing & Cache
+# =========================
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# =========================
+# Build & Distribution
+# =========================
+build/
+dist/
+*.egg-info/
+
+# =========================
+# Jupyter
+# =========================
+.ipynb_checkpoints/
+
+# =========================
+# Face Recognition Database
+# =========================
+face_db.json
+
+# =========================
+# Runtime Data
+# =========================
+recordings/
+captures/
+screenshots/
+temp/
+tmp/
+output/
+
+# =========================
+# AI Models (optional)
+# Uncomment if models are downloaded separately
+# =========================
+# models/
+# weights/
+# *.onnx
+# *.pt
+# *.pth
+# *.h5
+
+# =========================
+# Local Databases
+# =========================
+*.db
+*.sqlite
+*.sqlite3
+
+# =========================
+# Archives
+# =========================
+*.zip
+*.tar
+*.gz
+*.7z
+
+# =========================
+# Misc
+# =========================
+.cache/
+__pycache__/
+*.py[cod]
+
+venv/
+.venv/
+
+.vscode/
+.idea/
+
+face_db.json
+
+logs/
+temp/
+output/
+
+.DS_Store
+Thumbs.db
