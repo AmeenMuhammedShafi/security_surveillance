@@ -1,6 +1,5 @@
 from ultralytics import YOLO
 
-
 class PersonTracker:
     def __init__(self):
         self.model = YOLO("yolov8n.pt")
