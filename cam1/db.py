@@ -12,8 +12,11 @@ def load_db():
     with open(DB_PATH, "r") as f:
         data = json.load(f)
 
-    for k in data:
-        data[k]["embedding"] = np.array(data[k]["embedding"])
+    for user in data:
+        data[user]["embeddings"] = [
+            np.array(e)
+            for e in data[user]["embeddings"]
+        ]
 
     return data
 
@@ -21,10 +24,13 @@ def load_db():
 def save_db(db):
     out = {}
 
-    for k, v in db.items():
-        out[k] = {
-            "embedding": v["embedding"].tolist()
+    for user, data in db.items():
+        out[user] = {
+            "embeddings": [
+                e.tolist()
+                for e in data["embeddings"]
+            ]
         }
 
     with open(DB_PATH, "w") as f:
-        json.dump(out, f)
+        json.dump(out, f, indent=4)

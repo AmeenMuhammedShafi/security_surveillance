@@ -8,17 +8,32 @@ class Recognizer:
         self.threshold = 0.45
 
     def cosine(self, a, b):
-        return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+        return np.dot(a, b) / (
+            np.linalg.norm(a) *
+            np.linalg.norm(b)
+        )
 
     def match(self, embedding):
+
         best_user = "UNKNOWN"
         best_score = -1
 
         for user, data in self.db.items():
-            score = self.cosine(embedding, data["embedding"])
 
-            if score > best_score:
-                best_score = score
+            user_best_score = -1
+
+            for stored_emb in data["embeddings"]:
+
+                score = self.cosine(
+                    embedding,
+                    stored_emb
+                )
+
+                if score > user_best_score:
+                    user_best_score = score
+
+            if user_best_score > best_score:
+                best_score = user_best_score
                 best_user = user
 
         if best_score >= self.threshold:

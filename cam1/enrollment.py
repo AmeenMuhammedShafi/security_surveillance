@@ -7,112 +7,251 @@ from db import load_db, save_db
 
 
 class EnrollmentSystem:
+
     def __init__(self):
+
         self.app = FaceAnalysis(name="buffalo_l")
-        self.app.prepare(ctx_id=0, det_size=(640, 640))
+        self.app.prepare(
+            ctx_id=0,
+            det_size=(640, 640)
+        )
 
         self.db = load_db()
 
-        self.required_samples = 25
         self.similarity_threshold = 0.45
+
+        self.instructions = [
+            "LOOK STRAIGHT",
+            "TURN LEFT",
+            "TURN RIGHT",
+            "LOOK UP",
+            "LOOK DOWN",
+            "LOOK STRAIGHT AGAIN"
+        ]
+
+        self.required_samples = len(
+            self.instructions
+        )
 
         self.embeddings = []
 
-    # ---------------------------
-    # UTILS
-    # ---------------------------
+    # -----------------------------------
+    # COSINE
+    # -----------------------------------
+
     def cosine(self, a, b):
-        return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+        return np.dot(a, b) / (
+            np.linalg.norm(a)
+            * np.linalg.norm(b)
+        )
 
-    def check_duplicate(self, emb):
-        for user, data in self.db.items():
-            score = self.cosine(emb, data["embedding"])
-            if score > self.similarity_threshold:
-                return True, user
-        return False, None
+    # -----------------------------------
+    # POSE VALIDATION
+    # -----------------------------------
 
-    def is_quality_face(self, faces):
-        """
-        Only accept clean single-face frames
-        """
-        if len(faces) != 1:
-            return False
-        return True
+    def pose_matches_instruction(
+        self,
+        pose,
+        step
+    ):
 
-    # ---------------------------
-    # GUIDED INSTRUCTIONS
-    # ---------------------------
-    def guide_user(self, step):
-        messages = [
-            "Look straight at the camera",
-            "Slowly turn your head left",
-            "Slowly turn your head right",
-            "Move slightly closer",
-            "Hold still for capture"
-        ]
+        yaw = pose[0]
+        pitch = pose[1]
 
-        print(f"[ENROLLMENT] {messages[step % len(messages)]}")
+        if step == 0:
+            return abs(yaw) < 10 and abs(pitch) < 10
 
-    # ---------------------------
-    # MAIN ENROLLMENT
-    # ---------------------------
-    def enroll(self, user_id=None):
+        elif step == 1:
+            return yaw < -15
+
+        elif step == 2:
+            return yaw > 15
+
+        elif step == 3:
+            return pitch > 10
+
+        elif step == 4:
+            return pitch < -10
+
+        elif step == 5:
+            return abs(yaw) < 10 and abs(pitch) < 10
+
+        return False
+
+    # -----------------------------------
+    # DUPLICATE CHECK
+    # -----------------------------------
+
+    def check_duplicate(self):
+
+        for new_emb in self.embeddings:
+
+            for user, data in self.db.items():
+
+                stored_embeddings = data["embeddings"]
+
+                for stored_emb in stored_embeddings:
+
+                    score = self.cosine(
+                        new_emb,
+                        stored_emb
+                    )
+
+                    if score > self.similarity_threshold:
+
+                        return (
+                            True,
+                            user,
+                            score
+                        )
+
+        return (
+            False,
+            None,
+            0
+        )
+
+    # -----------------------------------
+    # ENROLL
+    # -----------------------------------
+
+    def enroll(
+        self,
+        user_id=None
+    ):
+
         cap = cv2.VideoCapture(0)
 
         if user_id is None:
-            user_id = f"user_{len(self.db) + 1}"
 
-        print(f"\n🔐 Starting enrollment for {user_id}\n")
+            user_id = (
+                f"user_{len(self.db)+1}"
+            )
 
-        step = 0
+        print(
+            f"\nStarting enrollment for "
+            f"{user_id}\n"
+        )
+
+        current_step = 0
+
+        capture_cooldown = 1.5
+
         last_capture_time = 0
 
         while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
 
-            self.guide_user(step)
+            ret, frame = cap.read()
+
+            if not ret:
+                continue
 
             faces = self.app.get(frame)
 
-            # ❌ reject multi-face frames
-            if not self.is_quality_face(faces):
-                cv2.putText(frame, "Ensure single face visible", (20, 40),
-                            cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                cv2.imshow("Enrollment", frame)
-                if cv2.waitKey(1) & 0xFF == ord('q'):
-                    break
-                continue
+            status_text = (
+                self.instructions[
+                    current_step
+                ]
+            )
 
-            face = faces[0]
-            emb = face.embedding
+            color = (0, 0, 255)
 
-            # throttle capture (avoid duplicates)
-            if time.time() - last_capture_time > 0.8:
-                self.embeddings.append(emb)
-                last_capture_time = time.time()
-                step += 1
+            if len(faces) == 1:
 
-            # draw UI
-            x1, y1, x2, y2 = map(int, face.bbox)
+                face = faces[0]
 
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+                pose = face.pose
 
-            cv2.putText(frame,
-                        f"Samples: {len(self.embeddings)}/{self.required_samples}",
-                        (20, 80),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        1,
-                        (255, 255, 0),
-                        2)
+                x1, y1, x2, y2 = map(
+                    int,
+                    face.bbox
+                )
 
-            cv2.imshow("Enrollment", frame)
+                cv2.rectangle(
+                    frame,
+                    (x1, y1),
+                    (x2, y2),
+                    (0, 255, 0),
+                    2
+                )
 
-            if len(self.embeddings) >= self.required_samples:
+                if self.pose_matches_instruction(
+                    pose,
+                    current_step
+                ):
+
+                    color = (0, 255, 0)
+
+                    if (
+                        time.time()
+                        - last_capture_time
+                        > capture_cooldown
+                    ):
+
+                        self.embeddings.append(
+                            face.embedding
+                        )
+
+                        current_step += 1
+
+                        last_capture_time = (
+                            time.time()
+                        )
+
+                        print(
+                            f"Captured "
+                            f"{current_step}/6"
+                        )
+
+            elif len(faces) > 1:
+
+                status_text = (
+                    "ONLY ONE FACE ALLOWED"
+                )
+
+            else:
+
+                status_text = (
+                    "FACE NOT DETECTED"
+                )
+
+            cv2.putText(
+                frame,
+                status_text,
+                (20, 40),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                color,
+                2
+            )
+
+            cv2.putText(
+                frame,
+                f"Captured: "
+                f"{len(self.embeddings)}/6",
+                (20, 90),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (255, 255, 0),
+                2
+            )
+
+            cv2.imshow(
+                "Enrollment",
+                frame
+            )
+
+            if (
+                len(self.embeddings)
+                >= self.required_samples
+            ):
                 break
 
-            if cv2.waitKey(1) & 0xFF == ord('q'):
+            if (
+                cv2.waitKey(1)
+                & 0xFF
+                == ord("q")
+            ):
                 cap.release()
                 cv2.destroyAllWindows()
                 return
@@ -120,43 +259,35 @@ class EnrollmentSystem:
         cap.release()
         cv2.destroyAllWindows()
 
-        # ---------------------------
-        # EMBEDDING AGGREGATION
-        # ---------------------------
-        embeddings = np.array(self.embeddings)
+        duplicate, user, score = (
+            self.check_duplicate()
+        )
 
-        # remove outliers (simple version)
-        mean_emb = np.mean(embeddings, axis=0)
-        distances = [self.cosine(e, mean_emb) for e in embeddings]
+        if duplicate:
 
-        filtered = [
-            e for e, d in zip(embeddings, distances)
-            if d > 0.5
-        ]
+            print(
+                f"\nDuplicate detected "
+                f"({user}) "
+                f"score={score:.3f}"
+            )
 
-        final_emb = np.mean(filtered, axis=0)
-
-        # ---------------------------
-        # DUPLICATE CHECK
-        # ---------------------------
-        is_dup, match_user = self.check_duplicate(final_emb)
-
-        if is_dup:
-            print(f"❌ Duplicate identity detected with {match_user}")
             return
 
-        # ---------------------------
-        # SAVE USER
-        # ---------------------------
         self.db[user_id] = {
-            "embedding": final_emb
+            "embeddings": [
+                emb.tolist()
+                for emb in self.embeddings
+            ]
         }
 
         save_db(self.db)
 
-        print(f"\n✅ Enrollment successful: {user_id}\n")
+        print(
+            f"\nEnrollment successful: "
+            f"{user_id}\n"
+        )
 
 
 if __name__ == "__main__":
-    system = EnrollmentSystem()
-    system.enroll()
+
+    EnrollmentSystem().enroll()
