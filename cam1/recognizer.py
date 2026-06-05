@@ -1,6 +1,5 @@
 import numpy as np
-from db import load_db
-
+from cam1.db import load_db
 
 class Recognizer:
     def __init__(self):

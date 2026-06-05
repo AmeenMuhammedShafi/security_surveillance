@@ -1,10 +1,10 @@
 import cv2
 import time
 
-from tracker_engine import PersonTracker
-from face_engine import FaceEngine
-from recognizer import Recognizer
-from identity_memory import IdentityMemory
+from cam1.tracker_engine import PersonTracker
+from cam1.face_engine import FaceEngine
+from cam1.recognizer import Recognizer
+from cam1.identity_memory import IdentityMemory
 
 from shared_state import (
     increment_authorized_count,

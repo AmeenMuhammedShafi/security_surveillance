@@ -1,23 +1,49 @@
 import cv2
 import threading
+import time
 
 from ultralytics import YOLO
 
-from logic.rule_engine import RuleEngine
+from cam2.logic.rule_engine import RuleEngine
+from cam2.logic.stability_filter import StabilityFilter
 
 from shared_state import (
     get_authorized_count,
-    get_room_count,
-    increment_room_count,
-    decrement_room_count,
-    decrement_authorized_count,
-    write_security_log
+    set_room_count,
+    write_security_log,
+    decrement_authorized_count_by
 )
+
+# -----------------------------
+# INIT
+# -----------------------------
+
+print("[CAM2] Booting system...")
 
 CONF_THRESHOLD = 0.5
 
-model = YOLO("yolov8n.pt")
+class AppState:
+    def __init__(self):
+        self.last_room_count = 0
+        self.drop_timer = None
+        self.pending_drop = 0
 
+DROP_THRESHOLD_SECONDS = 2.0
+
+state_manager = AppState()
+
+print("[CAM2] Loading YOLO model...")
+model = YOLO("yolov8n.pt")
+print("[CAM2] YOLO model loaded.")
+
+print("[CAM2] Initializing Stability Filter...")
+stability_filter = StabilityFilter(
+    stable_time_threshold=2.0,
+    lost_time_threshold=1.0,
+    buffer_size=10
+)
+
+print("[CAM2] Initializing Rule Engine...")
 rule_engine = RuleEngine(
     violation_threshold=3.0,
     cooldown_time=10.0
@@ -25,32 +51,42 @@ rule_engine = RuleEngine(
 
 frame = None
 latest_results = None
-
 lock = threading.Lock()
 
 last_state = "NORMAL"
 
-# ----------------------------------
-# Gate Tracking
-# ----------------------------------
+print("[CAM2] Initialization complete. Starting threads...")
 
-track_sides = {}
-counted_tracks = set()
-
+# -----------------------------
+# CAMERA THREAD
+# -----------------------------
 
 def inference_worker():
+    global frame, latest_results
 
-    global frame
-    global latest_results
+    print("[CAM2][THREAD] Starting camera thread...")
 
-    cap = cv2.VideoCapture(2)
+    cap = cv2.VideoCapture(0)
+
+    if not cap.isOpened():
+        print("[CAM2][ERROR] Camera not accessible!")
+        return
+
+    print("[CAM2][THREAD] Camera opened successfully.")
+
+    frame_count = 0
 
     while True:
-
         ret, current_frame = cap.read()
 
         if not ret:
+            print("[CAM2][WARN] Frame read failed.")
             continue
+
+        frame_count += 1
+
+        if frame_count % 30 == 0:
+            print(f"[CAM2][THREAD] Frames processed: {frame_count}")
 
         results = model.track(
             current_frame,
@@ -64,16 +100,22 @@ def inference_worker():
             frame = current_frame
             latest_results = results
 
+        print(f"[CAM2][INFER] Frame updated | Detections batches: {len(results) if results else 0}")
 
-threading.Thread(
-    target=inference_worker,
-    daemon=True
-).start()
 
+threading.Thread(target=inference_worker, daemon=True).start()
+
+# -----------------------------
+# MAIN LOOP
+# -----------------------------
+
+print("[CAM2] Entering main loop...")
 
 while True:
 
     if frame is None or latest_results is None:
+        print("[CAM2][MAIN] Waiting for frames...")
+        time.sleep(0.5)
         continue
 
     with lock:
@@ -82,103 +124,26 @@ while True:
 
     frame_height, frame_width = curr_frame.shape[:2]
 
-    # Vertical gate line
-    gate_x = frame_width // 2
+    active_track_ids = set()
 
-    # ------------------------------
-    # Entry / Exit Detection
-    # ------------------------------
-
+    # -----------------------------
+    # DETECTIONS
+    # -----------------------------
     for r in results:
-
         if r.boxes is None:
             continue
 
         for box in r.boxes:
 
-            if (
-                int(box.cls[0]) != 0
-                or box.id is None
-            ):
+            if int(box.cls[0]) != 0 or box.id is None:
                 continue
 
             track_id = int(box.id[0])
+            active_track_ids.add(track_id)
 
-            x1, y1, x2, y2 = map(
-                int,
-                box.xyxy[0]
-            )
+            x1, y1, x2, y2 = map(int, box.xyxy[0])
 
-            cx = (x1 + x2) // 2
-
-            current_side = (
-                "LEFT"
-                if cx < gate_x
-                else "RIGHT"
-            )
-
-            previous_side = track_sides.get(
-                track_id,
-                current_side
-            )
-
-            # -------------------
-            # ENTRY
-            # LEFT -> RIGHT
-            # -------------------
-
-            if (
-                previous_side == "LEFT"
-                and current_side == "RIGHT"
-                and track_id not in counted_tracks
-            ):
-
-                increment_room_count()
-
-                counted_tracks.add(
-                    track_id
-                )
-
-                write_security_log(
-                    f"CAM2 | ENTRY_DETECTED | "
-                    f"TrackID:{track_id}"
-                )
-
-            # -------------------
-            # EXIT
-            # RIGHT -> LEFT
-            # -------------------
-
-            elif (
-                previous_side == "RIGHT"
-                and current_side == "LEFT"
-                and track_id in counted_tracks
-            ):
-
-                decrement_room_count()
-
-                decrement_authorized_count()
-
-                counted_tracks.remove(
-                    track_id
-                )
-
-                write_security_log(
-                    f"CAM2 | EXIT_DETECTED | "
-                    f"TrackID:{track_id}"
-                )
-
-            track_sides[track_id] = (
-                current_side
-            )
-
-            cv2.rectangle(
-                curr_frame,
-                (x1, y1),
-                (x2, y2),
-                (0, 255, 0),
-                2
-            )
+            cv2.rectangle(curr_frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
 
             cv2.putText(
                 curr_frame,
@@ -190,61 +155,59 @@ while True:
                 2
             )
 
-    # ------------------------------
-    # Cleanup stale tracks
-    # ------------------------------
+    print(f"[CAM2][TRACK] Active IDs: {active_track_ids}")
 
-    active_track_ids = set()
-
-    for r in results:
-
-        if r.boxes is None:
-            continue
-
-        for box in r.boxes:
-
-            if (
-                int(box.cls[0]) == 0
-                and box.id is not None
-            ):
-                active_track_ids.add(
-                    int(box.id[0])
-                )
-
-    stale_tracks = (
-        set(track_sides.keys())
-        - active_track_ids
-    )
-
-    for tid in stale_tracks:
-        track_sides.pop(
-            tid,
-            None
-        )
-
-    # ------------------------------
-    # Counts
-    # ------------------------------
-
-    room_count = get_room_count()
-
+    # -----------------------------
+    # STABILITY FILTER
+    # -----------------------------
+    stability_filter.update(active_track_ids)
+    room_count = stability_filter.get_count()
     auth_count = get_authorized_count()
 
-    # ------------------------------
-    # Tailgating Rule
-    # ------------------------------
+    print(f"[CAM2][STATE] RoomCount={room_count} | AuthCount={auth_count}")
 
-    if room_count > auth_count:
+    # -----------------------------
+    # DROP LOGIC
+    # -----------------------------
+    diff = state_manager.last_room_count - room_count
 
-        state = "TAILGATING_ALERT"
+    print(f"[CAM2][DROP] Diff={diff} | Last={state_manager.last_room_count}")
+
+    if diff > 0:
+        if state_manager.drop_timer is None:
+            state_manager.drop_timer = time.time()
+            state_manager.pending_drop = diff
+            print(f"[CAM2][DROP] Drop detected. Starting timer. Pending={diff}")
+
+        elif time.time() - state_manager.drop_timer >= DROP_THRESHOLD_SECONDS:
+            print("[CAM2][DROP] Drop stabilized. Applying update.")
+
+            set_room_count(room_count)
+            decrement_authorized_count_by(state_manager.pending_drop)
+
+            print(f"[CAM2][DROP] Applied room_count={room_count}, decremented={state_manager.pending_drop}")
+
+            state_manager.pending_drop = 0
+            state_manager.last_room_count = room_count
+            state_manager.drop_timer = None
 
     else:
+        set_room_count(room_count)
+        state_manager.drop_timer = None
+        state_manager.pending_drop = 0
+        state_manager.last_room_count = room_count
 
-        state = rule_engine.update(
-            room_count
-        )
+    # -----------------------------
+    # STATE ENGINE
+    # -----------------------------
+    if room_count > auth_count:
+        state = "TAILGATING_ALERT"
+    else:
+        state = rule_engine.update(room_count)
 
     if state != last_state:
+
+        print(f"[CAM2][STATE CHANGE] {last_state} -> {state}")
 
         write_security_log(
             f"CAM2 | STATE_CHANGE | "
@@ -254,7 +217,7 @@ while True:
         )
 
         if state == "TAILGATING_ALERT":
-
+            print("[CAM2][SECURITY] Tailgating detected!")
             write_security_log(
                 f"CAM2 | SECURITY_VIOLATION | "
                 f"Tailgating detected | "
@@ -264,74 +227,23 @@ while True:
 
         last_state = state
 
-    # ------------------------------
-    # UI
-    # ------------------------------
+    # -----------------------------
+    # UI OVERLAY
+    # -----------------------------
+    cv2.putText(curr_frame, f"ROOM: {room_count}", (20, 100),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 0), 2)
 
-    cv2.line(
-        curr_frame,
-        (gate_x, 0),
-        (gate_x, frame_height),
-        (0, 255, 255),
-        2
-    )
+    cv2.putText(curr_frame, f"AUTH: {auth_count}", (20, 150),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 0), 2)
 
-    cv2.putText(
-        curr_frame,
-        "OUTSIDE",
-        (50, 50),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1,
-        (255, 255, 0),
-        2
-    )
+    cv2.putText(curr_frame, f"STATE: {state}", (20, 200),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
 
-    cv2.putText(
-        curr_frame,
-        "INSIDE",
-        (gate_x + 50, 50),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1,
-        (255, 255, 0),
-        2
-    )
-
-    cv2.putText(
-        curr_frame,
-        f"AUTH: {auth_count}",
-        (20, 100),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1,
-        (255, 255, 0),
-        2
-    )
-
-    cv2.putText(
-        curr_frame,
-        f"ROOM: {room_count}",
-        (20, 150),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1,
-        (255, 255, 0),
-        2
-    )
-
-    cv2.putText(
-        curr_frame,
-        f"STATE: {state}",
-        (20, 200),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        1,
-        (0, 0, 255),
-        2
-    )
-
-    cv2.imshow(
-        "CAM2 - Surveillance System",
-        curr_frame
-    )
+    cv2.imshow("CAM2 - Stability Occupancy System", curr_frame)
 
     if cv2.waitKey(1) & 0xFF == ord('q'):
+        print("[CAM2] Shutdown signal received.")
         break
 
 cv2.destroyAllWindows()
+print("[CAM2] System stopped cleanly.")
