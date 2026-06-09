@@ -158,46 +158,31 @@ async def auth_entry(payload: AuthEntry):
 """
 @app.post("/auth/entry")
 async def auth_entry(payload: AuthEntry):
-    """
-    Handles entry requests from Cam1.
-    Blocks duplicate scans within the same active room session flight.
-    """
-    # 1. Initialize tracking pool dynamically if not yet declared in system_state
+    # 1. Initialize the identity tracking pool dynamically if missing
     if not hasattr(system_state, 'active_emp_ids'):
         system_state.active_emp_ids = set()
 
-    # 2. Strict anti-spoof check: Reject if employee already checked into current flight
+    # 2. Strict check: If they are already in the tracking pool, reject duplicate increment
     if payload.emp_id in system_state.active_emp_ids:
-        print(f"[AUTH_REJECT] Blocked duplicate scan for: {payload.emp_id}")
-        current_count = getattr(system_state, "expected_count", getattr(system_state, "authorized_count", 0))
         return {
             "status": "already_active", 
-            "expected_count": current_count,
-            "message": "Employee credential already active in current session."
+            "expected_count": system_state.expected_count
         }
 
-    # 3. Secure first-time check-in registration
-    if hasattr(system_state, "expected_count"):
-        system_state.expected_count += 1
-    elif hasattr(system_state, "authorized_count"):
-        system_state.authorized_count += 1
-        
+    # 3. First time seeing this employee? Register them and increment the counter
     system_state.active_emp_ids.add(payload.emp_id)
+    system_state.expected_count += 1  # 🌟 Make sure this matches your frontend variable name!
 
-    # 4. Extract active count safely for log mapping
-    current_count = getattr(system_state, "expected_count", getattr(system_state, "authorized_count", 0))
-    
-    # Use 'audit' explicitly to resolve your Pylance undefined error
+    # 4. Log the success to your audit terminal
     audit.log(
         "AUTH_ENTRY",
-        f"emp_id={payload.emp_id} name={payload.name} "
-        f"conf={payload.confidence:.2f} | "
-        f"expected now {current_count}"
+        f"emp_id={payload.emp_id} name={payload.name} | expected now {system_state.expected_count}"
     )
+
+    # 5. Broadcast the fresh counts to your Vite/React frontend via WebSockets
+    await _recompute_and_push() 
     
-    # 5. Execute your live state recalculation and broadcast values to frontend
-    await _recompute_and_push()
-    return {"status": "ok", "expected_count": current_count}
+    return {"status": "ok", "expected_count": system_state.expected_count}
 
 # ─── CAMERA STREAMS ───────────────────────────────────────────────────────────
 
