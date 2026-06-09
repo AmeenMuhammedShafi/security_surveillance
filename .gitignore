@@ -119,3 +119,111 @@ output/
 
 .DS_Store
 Thumbs.db
+
+# ====================================================================
+# Python & Virtual Environments
+# ====================================================================
+# Ignore the virtual environment folders completely
+venv/
+.venv/
+env/
+ENV/
+
+# Byte-compiled / optimized / DLL objects
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ====================================================================
+# Node / Vite Frontend
+# ====================================================================
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Production build outputs
+dist/
+dist-ssr/
+*.local
+
+# Log files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Editor directories and files
+.viteclean
+
+# ====================================================================
+# AI Models & Camera Artifacts (YOLO, InsightFace, OpenCV)
+# ====================================================================
+# Ignore massive model weight files downloaded at runtime
+*.pt
+*.onnx
+*.weights
+*.engine
+
+# Video/Image testing artifacts and data dumps
+*.mp4
+*.avi
+*.mkv
+*.jpg
+*.jpeg
+*.png
+data_dumps/
+captures/
+
+# ====================================================================
+# Security & System Configuration (Crucial!)
+# ====================================================================
+# Local environment variables containing credentials/ports
+.env
+.env.local
+.env.*.local
+
+# SQLite database or local database tracking files if created locally
+*.db
+*.sqlite3
+
+# ====================================================================
+# Operating System & IDEs
+# ====================================================================
+# Windows thumbnail cache and files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# VS Code configurations
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.code-workspace
+
+# PyCharm / IntelliJ configurations
+.idea/
